@@ -1,0 +1,142 @@
+"""Structured errors and AADSTS classification (spec §3.2).
+
+Classification follows the AADSTS table of the design research: who has to act and
+whether a new attempt can help. Nothing here retries.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .state import utcnow
+
+# Classifications from spec §3.2 plus two technical ones.
+ADMIN_GUEST = "admin_guest_tenant"
+ADMIN_HOME = "admin_home_tenant"
+LOGIN_REQUIRED = "login_required"
+CONSENT_REQUIRED = "consent_required"
+CONFIG_ERROR = "config_error"  # our configuration or code (client ID, scopes, tenant)
+TRANSIENT = "transient"  # network or temporarily_unavailable; not negative-cached
+SERVICE_UNAVAILABLE_FOR_GUEST = "service_unavailable_for_guest"
+UNKNOWN_TENANT = "unknown_tenant"
+GRAPH_ERROR = "graph_error"
+
+# The admin of the tenant the request went to (guest or home, decided at runtime).
+_ADMIN_OF_TARGET = {
+    16000,
+    50020,
+    50034,
+    50057,
+    50097,
+    50105,
+    53000,
+    53001,
+    53002,
+    53003,
+    53004,
+    90072,
+    500011,
+    500014,
+    500213,
+    530032,
+    530036,
+    7000112,
+}
+# Always the admin of the home tenant of the identity.
+_ADMIN_HOME = {500212, 500021, 53011, 50053}
+_CONSENT = {65001, 65004, 90094, 90095}
+_LOGIN = {50058, 50074, 50076, 50078, 50079, 50126, 50133, 50173, 70043, 700082, 70044}
+_CONFIG = {50011, 50196, 65005, 70011, 90002, 7000218}
+
+
+def classify(error_codes: list[int], error: str | None, *, is_home: bool) -> str:
+    codes = set(error_codes)
+    if codes & _ADMIN_HOME:
+        return ADMIN_HOME
+    if codes & _CONSENT:
+        return CONSENT_REQUIRED
+    if codes & _ADMIN_OF_TARGET:
+        return ADMIN_HOME if is_home else ADMIN_GUEST
+    if 700016 in codes:
+        # App not found in the tenant: in the home tenant it is our client ID,
+        # in a guest tenant the app was never consented there.
+        return CONFIG_ERROR if is_home else ADMIN_GUEST
+    if codes & _CONFIG:
+        return CONFIG_ERROR
+    if codes & _LOGIN:
+        return LOGIN_REQUIRED
+    if error == "temporarily_unavailable":
+        return TRANSIENT
+    if error in ("interaction_required", "invalid_grant", "login_required"):
+        return LOGIN_REQUIRED
+    if error == "consent_required":
+        return CONSENT_REQUIRED
+    return LOGIN_REQUIRED
+
+
+def command_for(classification: str, tenant_label: str, *, is_home: bool) -> str | None:
+    tenant_arg = "" if is_home else f" --tenant {tenant_label}"
+    if classification in (LOGIN_REQUIRED, CONSENT_REQUIRED):
+        return f"o365-mcp login{tenant_arg}"
+    if classification in (ADMIN_GUEST, ADMIN_HOME):
+        return "o365-mcp tenants refresh"  # after the admin fixed it
+    return None
+
+
+_HINTS = {
+    LOGIN_REQUIRED: "One interactive login is needed; the user runs the command.",
+    CONSENT_REQUIRED: (
+        "Consent is missing in this tenant. For AADSTS65001 one interactive login can grant it; "
+        "AADSTS90094/90095 need the tenant admin to grant admin consent."
+    ),
+    ADMIN_GUEST: (
+        "Only the admin of this guest tenant can fix it. Give them correlation_id and timestamp."
+    ),
+    ADMIN_HOME: "Only the admin of the home tenant can fix it.",
+    CONFIG_ERROR: "Check client_id and tenant in config.toml.",
+    TRANSIENT: "Temporary failure; a later call may succeed.",
+}
+
+
+def first_line(text: str | None) -> str | None:
+    if not text:
+        return None
+    return text.strip().splitlines()[0][:500]
+
+
+def structured_error(
+    result: dict[str, Any] | None,
+    *,
+    tenant_label: str,
+    is_home: bool,
+    classification: str | None = None,
+) -> dict[str, Any]:
+    """Build the structured error from an MSAL error dict (or None)."""
+    result = result or {}
+    codes = [int(c) for c in result.get("error_codes", []) if str(c).isdigit()]
+    err = result.get("error")
+    cls = classification or classify(codes, err, is_home=is_home)
+    return {
+        "tenant": tenant_label,
+        "classification": cls,
+        "error": err,
+        "error_codes": codes,
+        "message": first_line(result.get("error_description")) or _HINTS.get(cls),
+        "correlation_id": result.get("correlation_id"),
+        "trace_id": result.get("trace_id"),
+        "timestamp": result.get("timestamp") or utcnow(),
+        "command": command_for(cls, tenant_label, is_home=is_home),
+        "hint": _HINTS.get(cls),
+    }
+
+
+class TenantError(Exception):
+    """A tenant-scoped failure carrying a structured error."""
+
+    def __init__(self, error: dict[str, Any]) -> None:
+        super().__init__(error.get("message") or error.get("classification"))
+        self.error = error
+
+
+class AuthError(TenantError):
+    """Token for a tenant is not available (silent failed, negative cache, no login)."""

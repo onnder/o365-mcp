@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+
+# Never commit local configuration, token caches or state
+config.toml
+token_cache.bin
+token_cache.bin.lockfile
+state.json
+state.json.lock
+*.local.*
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
