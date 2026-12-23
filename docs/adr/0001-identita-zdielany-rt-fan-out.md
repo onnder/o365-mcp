@@ -51,6 +51,9 @@ refreshu ho nemaže. Parameter `authority` v `acquire_token_silent` však ignoru
 - Každý zlyhaný silent je záznam v non-interactive sign-in logs cieľového tenantu. Negatívna
   cache drží ich počet na jeden na tenant a login.
 - Pre tenant s `client_override` treba samostatný login (iný client = iný refresh token).
+  S Graph CLI clientom žiadajú login aj silent dynamické scopes Tier A pre guesta (bez Mail,
+  Calendars, People a bez admin-only scopes). Guest login zruší negatívnu cache len svojho
+  tenantu, `login_epoch` sa nemení.
 - Klasifikácia chýb (`admin_guest_tenant`, `admin_home_tenant`, `login_required`,
   `consent_required`, plus technické `config_error` a `transient`) hovorí, kto má konať.
 

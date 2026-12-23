@@ -41,6 +41,11 @@ TIER_A_SCOPES = (
     "ChannelMessage.Send",
     "OnlineMeetings.Read",
 )
+# Tier A for a guest tenant with a dynamic-consent client (Graph CLI): a guest has no
+# mailbox, calendar or people there, so those scopes are not requested at all.
+GUEST_TIER_A_SCOPES = tuple(
+    s for s in TIER_A_SCOPES if not s.startswith(("Mail.", "Calendars.", "People."))
+)
 # Tier B: admin consent always. Requested separately, never together with Tier A.
 TIER_B_SCOPES = (
     "ChannelMessage.ReadWrite",

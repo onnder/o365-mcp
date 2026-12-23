@@ -66,10 +66,16 @@ Program `config.toml` nikdy neprepisuje. Vedľa neho vzniknú `token_cache.bin` 
 .venv/bin/o365-mcp status                        # offline prehľad: identita, tenanty, tokeny
 .venv/bin/o365-mcp status --probe fabrikam.com   # presne jeden silent pokus pre tenant
 .venv/bin/o365-mcp login --tenant fabrikam.com   # jeden pokus priamo v guest tenante
+                                                 # (zruší negatívnu cache len tohto tenantu)
 .venv/bin/o365-mcp tenants refresh               # discovery znova, zruší negatívnu cache
 .venv/bin/o365-mcp tenants list
 .venv/bin/o365-mcp logout                        # zmaže token cache (všetky tenanty)
 ```
+
+Pri `client_override` na Microsoft Graph Command Line Tools žiada `login --tenant` aj server
+dynamické scopes Tier A, v guest tenante bez Mail, Calendars a People. Admin-only scopes sa
+nežiadajú, takže tooly, ktoré ich potrebujú (napr. správy v kanáloch), tam vrátia chybu.
+Naša app registration žiada vždy `.default`.
 
 Každý `login` je jeden pokus bez opakovania. Pri chybe vypíše `error_codes`,
 `correlation_id`, `trace_id` a klasifikáciu (kto má konať) a skončí s nenulovým kódom.

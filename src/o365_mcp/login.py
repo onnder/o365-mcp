@@ -13,9 +13,15 @@ from typing import Any, Protocol, TextIO
 
 import msal
 
-from .auth import cache_accounts, client_for, home_account_id
+from .auth import (
+    cache_accounts,
+    client_for,
+    graph_scopes,
+    home_account_id,
+    is_dynamic_consent_client,
+)
 from .config import Config, Paths
-from .constants import AUTHORITY_HOST, GRAPH_DEFAULT_SCOPE, TIER_A_SCOPES, TIER_B_SCOPES
+from .constants import AUTHORITY_HOST
 from .errors import TenantError, structured_error
 from .state import StateStore, utcnow
 from .tenants import TenantRegistry
@@ -45,14 +51,17 @@ def default_interactive_factory(client_id: str, authority: str, cache: Any) -> I
     return msal.PublicClientApplication(client_id, authority=authority, token_cache=cache)
 
 
-def login_scopes(config: Config, *, tier_b: bool) -> list[str]:
-    if not config.uses_fallback_client:
-        return [GRAPH_DEFAULT_SCOPE]
-    return list(TIER_B_SCOPES if tier_b else TIER_A_SCOPES)
-
-
-def print_error(result: dict[str, Any], *, tenant_label: str, is_home: bool, err: TextIO) -> None:
-    info = structured_error(result, tenant_label=tenant_label, is_home=is_home)
+def print_error(
+    result: dict[str, Any],
+    *,
+    tenant_label: str,
+    is_home: bool,
+    err: TextIO,
+    dynamic_client: bool = False,
+) -> None:
+    info = structured_error(
+        result, tenant_label=tenant_label, is_home=is_home, dynamic_client=dynamic_client
+    )
     print("Login failed (no retry).", file=err)
     for key in (
         "error",
@@ -97,6 +106,7 @@ def run_login(
     identity = data.get("identity")
     registry = TenantRegistry(config, store)
 
+    target = None
     if tenant:
         if not identity:
             print("Log in to the home tenant first: o365-mcp login", file=err_)
@@ -121,14 +131,19 @@ def run_login(
         store.update(lambda d: None)  # create state.json first: marks the cache as ours
     cache = build_token_cache(paths)
     app = factory(client_id, f"{AUTHORITY_HOST}/{authority_id}", cache)
-    scopes = login_scopes(config, tier_b=tier_b)
+    # Scopes follow the client really used for this tenant (client_override included):
+    # our app asks .default, Graph CLI asks Tier A (guest: without mail/calendar/people).
+    scopes = graph_scopes(client_id, is_home=is_home, tier_b=tier_b)
+    dynamic = is_dynamic_consent_client(client_id)
 
     # ---- the single interactive attempt ----
     try:
         if device_code:
             flow = app.initiate_device_flow(scopes=scopes)
             if "user_code" not in flow:
-                print_error(flow, tenant_label=label, is_home=is_home, err=err_)
+                print_error(
+                    flow, tenant_label=label, is_home=is_home, err=err_, dynamic_client=dynamic
+                )
                 return EXIT_FAILED, None
             print(flow["message"], file=out_, flush=True)
             try:
@@ -150,11 +165,14 @@ def run_login(
             tenant_label=label,
             is_home=is_home,
             err=err_,
+            dynamic_client=dynamic,
         )
         return EXIT_FAILED, None
 
     if not result or "access_token" not in result:
-        print_error(result or {}, tenant_label=label, is_home=is_home, err=err_)
+        print_error(
+            result or {}, tenant_label=label, is_home=is_home, err=err_, dynamic_client=dynamic
+        )
         return EXIT_FAILED, None
 
     # ---- identity ----
@@ -162,7 +180,7 @@ def run_login(
     if tenant:
         # Guest login: the ID token describes the guest object; the account in the
         # cache (client_info) must still be the recorded home identity.
-        assert identity is not None
+        assert identity is not None and target is not None
         wanted = home_account_id(identity)
         username = str(claims.get("preferred_username") or "").lower()
         recorded = str(identity.get("upn") or "").lower()
@@ -171,7 +189,11 @@ def run_login(
         ):
             print("Signed in with a different account than the recorded identity.", file=err_)
             return EXIT_IDENTITY, None
-        new_identity = None
+        # Only this tenant's negative entry is cleared; the epoch (and with it every other
+        # tenant's negative cache and the discovery state) stays as it is.
+        store.clear_failure(target.key)
+        print(f"Signed in as {identity.get('upn')} ({label}, client {client_id}).", file=out_)
+        return EXIT_OK, identity
     else:
         new_identity = {
             "oid": claims.get("oid"),

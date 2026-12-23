@@ -74,14 +74,17 @@ def classify(error_codes: list[int], error: str | None, *, is_home: bool) -> str
     return LOGIN_REQUIRED
 
 
-def command_for(classification: str, tenant_label: str, *, is_home: bool) -> str | None:
+def command_for(
+    classification: str, tenant_label: str, *, is_home: bool, dynamic_client: bool = False
+) -> str | None:
     tenant_arg = "" if is_home else f" --tenant {tenant_label}"
-    if classification == LOGIN_REQUIRED or (classification == CONSENT_REQUIRED and is_home):
+    if classification == LOGIN_REQUIRED:
         return f"o365-mcp login{tenant_arg}"
     if classification == CONSENT_REQUIRED:
-        # Guest tenant: the app asks .default incl. admin-only permissions, so an interactive
-        # login would most likely end in "need admin approval". The admin decides first.
-        return None
+        # Own app in a guest tenant asks .default incl. admin-only permissions, so an
+        # interactive login would most likely end in "need admin approval": the admin
+        # decides first. A dynamic-consent client (Graph CLI) asks user-consentable scopes.
+        return f"o365-mcp login{tenant_arg}" if is_home or dynamic_client else None
     if classification in (ADMIN_GUEST, ADMIN_HOME):
         return "o365-mcp tenants refresh"  # after the admin fixed it
     return None
@@ -115,6 +118,7 @@ def structured_error(
     tenant_label: str,
     is_home: bool,
     classification: str | None = None,
+    dynamic_client: bool = False,
 ) -> dict[str, Any]:
     """Build the structured error from an MSAL error dict (or None)."""
     result = result or {}
@@ -130,7 +134,7 @@ def structured_error(
         "correlation_id": result.get("correlation_id"),
         "trace_id": result.get("trace_id"),
         "timestamp": result.get("timestamp") or utcnow(),
-        "command": command_for(cls, tenant_label, is_home=is_home),
+        "command": command_for(cls, tenant_label, is_home=is_home, dynamic_client=dynamic_client),
         "hint": _HINTS.get(cls),
     }
 

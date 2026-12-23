@@ -14,7 +14,9 @@ from typing import Any, TextIO
 import msal
 
 from . import __version__
-from .config import ConfigError, Paths, default_config_path, load_config
+from .auth import client_for
+from .config import Config, ConfigError, Paths, default_config_path, load_config
+from .constants import GRAPH_CLI_CLIENT_ID
 from .errors import AuthError, TenantError
 from .state import StateStore
 from .tenants import TenantRegistry
@@ -71,7 +73,17 @@ def _ts(epoch: Any) -> str:
         return "?"
 
 
-def token_overview(paths: Paths, identity: dict[str, Any] | None) -> dict[str, Any]:
+def client_label(config: Config, client_id: str | None) -> str:
+    if client_id and client_id.lower() == GRAPH_CLI_CLIENT_ID:
+        return "Graph CLI"
+    if client_id and config.client_id and client_id.lower() == config.client_id.lower():
+        return "app"
+    return client_id or "?"
+
+
+def token_overview(
+    paths: Paths, identity: dict[str, Any] | None, config: Config | None = None
+) -> dict[str, Any]:
     """Offline view of the token cache: refresh tokens and access token expiry per tenant."""
     if not identity or not paths.token_cache.exists() or is_legacy_cache(paths):
         return {"refresh_tokens": 0, "access_tokens": []}
@@ -93,6 +105,7 @@ def token_overview(paths: Paths, identity: dict[str, Any] | None) -> dict[str, A
             {
                 "realm": at.get("realm"),
                 "client_id": at.get("client_id"),
+                "client": client_label(config or Config(), at.get("client_id")),
                 "resource": "arm" if "management.azure.com" in str(at.get("target")) else "graph",
                 "expires": _ts(exp),
                 "valid": exp > now,
@@ -111,7 +124,13 @@ def collect_status(config_path: Path) -> dict[str, Any]:
     tenants = []
     for t in registry.all(data):
         state, err = registry.status(t, data)
-        entry = t.describe() | {"state": state}
+        client_id = client_for(config, t)
+        entry = t.describe() | {
+            "state": state,
+            "client_id": client_id,
+            "client": client_label(config, client_id),
+            "client_override": client_id != config.effective_client_id,
+        }
         if err:
             entry["last_error"] = {
                 k: err.get(k)
@@ -132,7 +151,7 @@ def collect_status(config_path: Path) -> dict[str, Any]:
         "login_epoch": data.get("login_epoch"),
         "discovery": {k: disc.get(k) for k in ("status", "at", "error", "added", "removed")},
         "tenants": tenants,
-        "tokens": token_overview(paths, identity),
+        "tokens": token_overview(paths, identity, config),
     }
 
 
@@ -164,6 +183,8 @@ def print_status(info: dict[str, Any], out: TextIO) -> None:
         flag = "home " if t["home"] else "guest"
         line = f"  {t['tenant']:<32} {flag} {t['state']:<10} {t.get('name') or ''}"
         print(line.rstrip(), file=out)
+        if t.get("client_override"):
+            print(f"    client override: {t['client']} ({t['client_id']})", file=out)
         if t.get("last_error"):
             e = t["last_error"]
             print(
@@ -175,7 +196,11 @@ def print_status(info: dict[str, Any], out: TextIO) -> None:
     print(f"tokens:    refresh tokens: {tok['refresh_tokens']}", file=out)
     for at in tok["access_tokens"]:
         state = "valid" if at["valid"] else "expired"
-        print(f"  {at['resource']:<5} realm={at['realm']} {state} until {at['expires']}", file=out)
+        print(
+            f"  {at['resource']:<5} realm={at['realm']} client={at['client']} "
+            f"{state} until {at['expires']}",
+            file=out,
+        )
 
 
 # --- commands ------------------------------------------------------------------

@@ -24,7 +24,14 @@ from typing import Any, Protocol
 import msal
 
 from .config import Config, Paths
-from .constants import AUTHORITY_HOST, GRAPH_DEFAULT_SCOPE
+from .constants import (
+    AUTHORITY_HOST,
+    GRAPH_CLI_CLIENT_ID,
+    GRAPH_DEFAULT_SCOPE,
+    GUEST_TIER_A_SCOPES,
+    TIER_A_SCOPES,
+    TIER_B_SCOPES,
+)
 from .errors import LOGIN_REQUIRED, TRANSIENT, AuthError, structured_error
 from .state import StateStore
 from .tenants import Tenant, TenantRegistry
@@ -73,6 +80,24 @@ def client_for(config: Config, tenant: Tenant) -> str:
         if resolved in names:
             return client_id
     return config.effective_client_id
+
+
+def is_dynamic_consent_client(client_id: str) -> bool:
+    """Graph CLI has no preconfigured permissions: it needs explicit (dynamic) scopes.
+    Every other client (our app registration) asks ``.default``."""
+    return client_id.lower() == GRAPH_CLI_CLIENT_ID
+
+
+def graph_scopes(client_id: str, *, is_home: bool, tier_b: bool = False) -> list[str]:
+    """Graph scopes for login and silent with this client (spec §3.3).
+
+    openid/profile/offline_access are added by MSAL itself (it rejects them in the list).
+    """
+    if not is_dynamic_consent_client(client_id):
+        return [GRAPH_DEFAULT_SCOPE]
+    if tier_b:
+        return list(TIER_B_SCOPES)
+    return list(TIER_A_SCOPES if is_home else GUEST_TIER_A_SCOPES)
 
 
 class TokenProvider:
@@ -125,7 +150,10 @@ class TokenProvider:
         return lock
 
     def _error(self, tenant: Tenant, result: dict | None, **kw: Any) -> dict[str, Any]:
-        return structured_error(result, tenant_label=tenant.label, is_home=tenant.is_home, **kw)
+        dynamic = is_dynamic_consent_client(client_for(self.config, tenant))
+        return structured_error(
+            result, tenant_label=tenant.label, is_home=tenant.is_home, dynamic_client=dynamic, **kw
+        )
 
     # --- silent acquisition ------------------------------------------------
 
@@ -141,7 +169,8 @@ class TokenProvider:
 
         Raises AuthError with a structured error on any failure.
         """
-        scopes = scopes or [GRAPH_DEFAULT_SCOPE]
+        client_id = client_for(self.config, tenant)
+        scopes = scopes or graph_scopes(client_id, is_home=tenant.is_home)
         if not ignore_negative_cache:
             cached = self.store.negative_entry(tenant.key)
             if cached is not None:
@@ -159,7 +188,7 @@ class TokenProvider:
             )
 
         try:
-            app = self.app_for(tenant)
+            app = self.app_for(tenant, client_id)
             account = find_account(app, identity)
         except Exception as exc:  # authority discovery (network, unknown tenant)
             raise AuthError(
