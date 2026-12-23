@@ -41,8 +41,10 @@ async def test_discovery_writes_tenants_to_state(world, paths, store):
     assert disc["status"] == "ok"
     assert {t["defaultDomain"] for t in disc["tenants"]} == {"contoso.com", GUEST_DOMAIN}
     assert {t["tenantCategory"] for t in disc["tenants"]} == {"Home"}
-    labels = [t.label for t in TenantRegistry(make_config(), store).all()]
-    assert labels == ["contoso.com", GUEST_DOMAIN]
+    tenants = TenantRegistry(make_config(), store).all()
+    assert [t.label for t in tenants] == ["contoso.com", GUEST_DOMAIN]
+    # ARM reports tenantCategory "Home" for guest tenants too; home comes from the identity.
+    assert [(t.category, t.is_home) for t in tenants] == [("Home", True), ("Home", False)]
 
 
 @respx.mock

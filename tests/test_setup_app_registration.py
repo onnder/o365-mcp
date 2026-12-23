@@ -33,6 +33,9 @@ class FakeAz:
         self.assigned: list[dict] = []
         self.grants: list[dict] = []
         self.calls: list[list[str]] = []
+        # Directory replication delay: the next N reads do not see existing objects yet.
+        self.stale_grant_reads = 0
+        self.stale_assignment_reads = 0
         graph = sar.BASE_SCOPES + sar.TIER_A + sar.TIER_B + sar.TIER_B_OPTIONAL
         self.scopes = {
             sar.GRAPH_APP_ID: scope_list(graph),
@@ -88,13 +91,36 @@ class FakeAz:
             body = json.loads(a[a.index("--body") + 1]) if "--body" in a else None
             if url.endswith("/appRoleAssignedTo"):
                 if method == "GET":
+                    if self.stale_assignment_reads:
+                        self.stale_assignment_reads -= 1
+                        return {"value": []}
                     return {"value": self.assigned}
+                if any(x["principalId"] == (body or {}).get("principalId") for x in self.assigned):
+                    raise RuntimeError(
+                        "az rest --method POST failed: Bad Request("
+                        "Permission being assigned already exists on the object)"
+                    )
                 self.assigned.append(body or {})
                 return body
             if "oauth2PermissionGrants" in url:
                 if method == "GET":
+                    if self.stale_grant_reads:
+                        self.stale_grant_reads -= 1
+                        return {"value": []}
                     return {"value": self.grants}
                 if method == "POST":
+                    assert body is not None
+                    if any(
+                        g["clientId"] == body["clientId"]
+                        and g["resourceId"] == body["resourceId"]
+                        and g["consentType"] == body["consentType"]
+                        for g in self.grants
+                    ):
+                        raise RuntimeError(
+                            "az rest --method POST failed: Bad Request("
+                            '{"error":{"code":"Request_BadRequest",'
+                            '"message":"Permission entry already exists."}})'
+                        )
                     self.grants.append({**(body or {}), "id": f"g{len(self.grants)}"})
                     return body
                 if method == "PATCH":
@@ -117,7 +143,7 @@ def ns(**kw) -> argparse.Namespace:
 
 def run(az: FakeAz, **kw) -> list[str]:
     lines: list[str] = []
-    assert sar.run(az, ns(**kw), out=lines.append) == 0
+    assert sar.run(az, ns(**kw), out=lines.append, sleep=lambda _s: None) == 0
     return lines
 
 
@@ -178,3 +204,55 @@ def test_missing_scope_name_is_an_error():
     az.scopes[sar.GRAPH_APP_ID] = scope_list(["openid"])
     with pytest.raises(RuntimeError):
         sar.run(az, ns(), out=lambda _: None)
+
+
+# --- replication delay: reproduces "Permission entry already exists." on a second --apply ---
+
+
+def test_second_apply_with_stale_grant_read_does_not_fail():
+    az = FakeAz()
+    run(az, apply=True, grant_admin_consent=True)
+    az.stale_grant_reads = 1  # the GET right after does not see the grants yet
+    run(az, apply=True, grant_admin_consent=True)  # used to raise RuntimeError
+    assert len(az.grants) == 2, "no duplicate grant"
+
+
+def test_stale_read_with_incomplete_grant_extends_it():
+    az = FakeAz()
+    run(az, apply=True, grant_admin_consent=True)
+    az.grants[0]["scope"] = "openid"
+    az.stale_grant_reads = 1
+    run(az, apply=True, grant_admin_consent=True)
+    assert "Mail.Send" in az.grants[0]["scope"]
+    assert len(az.grants) == 2
+
+
+def test_existing_assignment_is_tolerated():
+    az = FakeAz()
+    run(az, apply=True, grant_admin_consent=True)
+    az.stale_assignment_reads = 1
+    lines = run(az, apply=True, grant_admin_consent=True)
+    assert len(az.assigned) == 1
+    assert any("already exists" in line for line in lines)
+
+
+def test_grant_never_visible_reports_note_and_succeeds():
+    az = FakeAz()
+    run(az, apply=True, grant_admin_consent=True)
+    az.stale_grant_reads = 10
+    lines = run(az, apply=True, grant_admin_consent=True)
+    assert any("not visible yet" in line for line in lines)
+    assert len(az.grants) == 2
+
+
+def test_other_errors_still_fail():
+    az = FakeAz()
+    run(az, apply=True)
+
+    def boom(args):
+        if "POST" in args and any("oauth2PermissionGrants" in a for a in args):
+            raise RuntimeError("az rest failed: Forbidden(Insufficient privileges)")
+        return FakeAz.__call__(az, args)
+
+    with pytest.raises(RuntimeError, match="Insufficient"):
+        sar.run(boom, ns(apply=True, grant_admin_consent=True), out=lambda _: None)

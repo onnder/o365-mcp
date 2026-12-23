@@ -24,6 +24,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -163,7 +164,33 @@ def missing_grants(
     return out
 
 
-def run(runner: Runner, args: argparse.Namespace, out=print) -> int:
+REREAD_ATTEMPTS = 3
+REREAD_SECONDS = 5.0
+
+
+def already_exists(exc: Exception) -> bool:
+    """Graph answers a duplicate grant/assignment with 400 "... already exists"."""
+    return "already exists" in str(exc).lower()
+
+
+def rest(runner: Runner, method: str, path: str, body: dict | None = None) -> Any:
+    args = ["rest", "--method", method, "--url", f"{GRAPH_API}/{path}"]
+    if body is not None:
+        args += ["--headers", "Content-Type=application/json", "--body", json.dumps(body)]
+    return runner(args)
+
+
+def read_grants(runner: Runner, sp_id: str) -> list[dict]:
+    found = rest(runner, "GET", f"oauth2PermissionGrants?$filter=clientId eq '{sp_id}'")
+    return (found or {}).get("value", [])
+
+
+def run(
+    runner: Runner,
+    args: argparse.Namespace,
+    out=print,
+    sleep: Callable[[float], None] = time.sleep,
+) -> int:
     account = runner(["account", "show"])
     if account.get("tenantId", "").lower() != args.tenant.lower():
         out(f"az is signed in to tenant {account.get('tenantId')}, not {args.tenant}. Stop.")
@@ -243,72 +270,65 @@ def run(runner: Runner, args: argparse.Namespace, out=print) -> int:
             pending.append("assign the signed-in user to the app")
             if args.apply:
                 body = {"principalId": me, "resourceId": sp["id"], "appRoleId": DEFAULT_ROLE_ID}
-                runner(
-                    [
-                        "rest",
-                        "--method",
-                        "POST",
-                        "--url",
-                        f"{GRAPH_API}/servicePrincipals/{sp['id']}/appRoleAssignedTo",
-                        "--headers",
-                        "Content-Type=application/json",
-                        "--body",
-                        json.dumps(body),
-                    ]
-                )
+                try:
+                    rest(runner, "POST", f"servicePrincipals/{sp['id']}/appRoleAssignedTo", body)
+                except RuntimeError as exc:
+                    if not already_exists(exc):
+                        raise
+                    out("  note: user assignment already exists (directory replication delay)")
 
         graph_sp = runner(["ad", "sp", "show", "--id", GRAPH_APP_ID, "--query", "id"])
         arm_sp = runner(["ad", "sp", "show", "--id", ARM_APP_ID, "--query", "id"])
-        grants = runner(
-            [
-                "rest",
-                "--method",
-                "GET",
-                "--url",
-                f"{GRAPH_API}/oauth2PermissionGrants?$filter=clientId eq '{sp['id']}'",
-            ]
-        )
-        todo = missing_grants(
-            (grants or {}).get("value", []),
-            {graph_sp: desired.graph_scopes, arm_sp: desired.arm_scopes},
-        )
+        wanted = {graph_sp: desired.graph_scopes, arm_sp: desired.arm_scopes}
+        todo = missing_grants(read_grants(runner, sp["id"]), wanted)
         for resource, (grant_id, scopes) in todo.items():
             what = "Microsoft Graph" if resource == graph_sp else "Azure Service Management"
             pending.append(f"admin consent for {what}")
-            if args.apply and args.grant_admin_consent:
-                if grant_id:
-                    runner(
-                        [
-                            "rest",
-                            "--method",
+            if not (args.apply and args.grant_admin_consent):
+                continue
+            if grant_id:
+                rest(
+                    runner,
+                    "PATCH",
+                    f"oauth2PermissionGrants/{grant_id}",
+                    {"scope": " ".join(scopes)},
+                )
+                continue
+            body = {
+                "clientId": sp["id"],
+                "consentType": "AllPrincipals",
+                "resourceId": resource,
+                "scope": " ".join(scopes),
+            }
+            try:
+                rest(runner, "POST", "oauth2PermissionGrants", body)
+            except RuntimeError as exc:
+                if not already_exists(exc):
+                    raise
+                # The grant exists but the GET above did not see it yet (replication delay):
+                # read it again and extend it instead of creating a duplicate.
+                existing = None
+                for attempt in range(REREAD_ATTEMPTS):
+                    again = missing_grants(read_grants(runner, sp["id"]), {resource: scopes})
+                    if resource not in again:
+                        existing = "complete"
+                        break
+                    gid, full = again[resource]
+                    if gid:
+                        rest(
+                            runner,
                             "PATCH",
-                            "--url",
-                            f"{GRAPH_API}/oauth2PermissionGrants/{grant_id}",
-                            "--headers",
-                            "Content-Type=application/json",
-                            "--body",
-                            json.dumps({"scope": " ".join(scopes)}),
-                        ]
-                    )
-                else:
-                    body = {
-                        "clientId": sp["id"],
-                        "consentType": "AllPrincipals",
-                        "resourceId": resource,
-                        "scope": " ".join(scopes),
-                    }
-                    runner(
-                        [
-                            "rest",
-                            "--method",
-                            "POST",
-                            "--url",
-                            f"{GRAPH_API}/oauth2PermissionGrants",
-                            "--headers",
-                            "Content-Type=application/json",
-                            "--body",
-                            json.dumps(body),
-                        ]
+                            f"oauth2PermissionGrants/{gid}",
+                            {"scope": " ".join(full)},
+                        )
+                        existing = "extended"
+                        break
+                    if attempt + 1 < REREAD_ATTEMPTS:
+                        sleep(REREAD_SECONDS)
+                if existing is None:
+                    out(
+                        f"  note: consent for {what} already exists but is not visible yet; "
+                        "run the check again in a few minutes"
                     )
 
     if not pending:

@@ -301,3 +301,14 @@ def test_server_side_modules_never_reference_interactive_api(module):
             names.update(node.module.split("."))
             names.update(a.name for a in node.names)
     assert not FORBIDDEN & names
+
+
+def test_guest_consent_required_has_no_login_command(paths, store):
+    from o365_mcp.errors import structured_error
+
+    guest = structured_error(err_result(65001), tenant_label=GUEST_DOMAIN, is_home=False)
+    home = structured_error(err_result(65001), tenant_label="contoso.com", is_home=True)
+    assert guest["classification"] == CONSENT_REQUIRED
+    assert guest["command"] is None
+    assert "admin consent" in guest["hint"]
+    assert home["command"] == "o365-mcp login"

@@ -76,8 +76,12 @@ def classify(error_codes: list[int], error: str | None, *, is_home: bool) -> str
 
 def command_for(classification: str, tenant_label: str, *, is_home: bool) -> str | None:
     tenant_arg = "" if is_home else f" --tenant {tenant_label}"
-    if classification in (LOGIN_REQUIRED, CONSENT_REQUIRED):
+    if classification == LOGIN_REQUIRED or (classification == CONSENT_REQUIRED and is_home):
         return f"o365-mcp login{tenant_arg}"
+    if classification == CONSENT_REQUIRED:
+        # Guest tenant: the app asks .default incl. admin-only permissions, so an interactive
+        # login would most likely end in "need admin approval". The admin decides first.
+        return None
     if classification in (ADMIN_GUEST, ADMIN_HOME):
         return "o365-mcp tenants refresh"  # after the admin fixed it
     return None
@@ -86,8 +90,9 @@ def command_for(classification: str, tenant_label: str, *, is_home: bool) -> str
 _HINTS = {
     LOGIN_REQUIRED: "One interactive login is needed; the user runs the command.",
     CONSENT_REQUIRED: (
-        "Consent is missing in this tenant. For AADSTS65001 one interactive login can grant it; "
-        "AADSTS90094/90095 need the tenant admin to grant admin consent."
+        "Consent for this app is missing in this tenant. In a guest tenant ask its admin for "
+        "admin consent; `o365-mcp login --tenant <tenant>` helps only if users may consent to "
+        "every requested permission. AADSTS90094/90095 always need the admin."
     ),
     ADMIN_GUEST: (
         "Only the admin of this guest tenant can fix it. Give them correlation_id and timestamp."
