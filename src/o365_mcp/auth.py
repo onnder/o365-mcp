@@ -129,6 +129,9 @@ class TokenProvider:
             self._cache = build_token_cache(self.paths)
         return self._cache
 
+    def client_id_for(self, tenant: Tenant) -> str:
+        return client_for(self.config, tenant)
+
     def identity(self) -> dict[str, Any] | None:
         return self.store.load().get("identity")
 

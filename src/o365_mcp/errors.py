@@ -20,6 +20,15 @@ TRANSIENT = "transient"  # network or temporarily_unavailable; not negative-cach
 SERVICE_UNAVAILABLE_FOR_GUEST = "service_unavailable_for_guest"
 UNKNOWN_TENANT = "unknown_tenant"
 GRAPH_ERROR = "graph_error"
+# Graph 403 because the token lacks a permission (often admin-only, e.g. channel messages
+# with a client that has no ChannelMessage.* consent). Not negative-cached: the token is
+# fine for everything else.
+SCOPE_UNAVAILABLE = "scope_unavailable"
+SCOPE_UNAVAILABLE_HINT = (
+    "The access token lacks a permission this API needs (usually an admin-only scope). "
+    "Only an admin of this tenant can grant it; do not retry or log in again. "
+    "Other data in this tenant (e.g. chats, files) stays readable."
+)
 
 # The admin of the tenant the request went to (guest or home, decided at runtime).
 _ADMIN_OF_TARGET = {

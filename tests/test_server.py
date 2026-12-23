@@ -15,6 +15,11 @@ from o365_mcp.runtime import build_runtime
 from o365_mcp.server import create_server, service_for_path
 
 G = "https://graph.microsoft.com/v1.0"
+SERVICES = {
+    "mail", "calendar", "people", "files", "sites", "lists", "pages", "teams", "chats",
+    "meetings", "search", "graph", "me",
+}  # fmt: skip
+READ_VERBS = {"list", "get", "search", "read"}
 
 
 def server(world, paths, **cfg):
@@ -36,10 +41,16 @@ async def test_tools_and_annotations(world, paths, store):
     srv, _ = server(world, paths)
     async with Client(srv) as c:
         tools = {t.name: t for t in (await c.list_tools()).tools}
-    assert set(tools) == {"me_get", "graph_get"}
-    for tool in tools.values():
+    assert {"me_get", "graph_get"} <= set(tools)
+    for name, tool in tools.items():
+        # spec §5: <service>_<verb>, wave 1 is read-only
+        service, _, verb = name.rpartition("_")
+        assert service in SERVICES, name
+        assert verb in READ_VERBS, name
         assert tool.annotations is not None
-        assert tool.annotations.read_only_hint is True
+        assert tool.annotations.read_only_hint is True, name
+        assert tool.annotations.destructive_hint is False, name
+        assert tool.description, name
     assert set(tools["graph_get"].input_schema["properties"]) == {
         "path",
         "tenant",
@@ -153,3 +164,48 @@ async def test_notices_are_delivered_once(world, paths, store):
 )
 def test_service_for_path(path, service):
     assert service_for_path(path) == service
+
+
+@respx.mock
+async def test_missing_scope_403_is_scope_unavailable_only_for_that_tenant(world, paths, store):
+    """Ticket 25: guest without channel-message consent -> classified error, home still works."""
+    logged_in_state(store)
+    msg = (
+        "Missing scope permissions on the request. API requires one of "
+        "'ChannelMessage.Read.All, ChannelMessage.ReadWrite, Group.Read.All'. "
+        "Scopes on the request 'User.Read'"
+    )
+
+    def answer(req: httpx.Request) -> httpx.Response:
+        if req.headers["Authorization"].endswith(GUEST_TID):
+            return httpx.Response(403, json={"error": {"code": "Forbidden", "message": msg}})
+        return httpx.Response(200, json={"value": [{"id": "m1"}]})
+
+    respx.get(f"{G}/teams/t/channels/c/messages").mock(side_effect=answer)
+    srv, rt = server(world, paths)
+    async with Client(srv) as c:
+        body = payload(await c.call_tool("graph_get", {"path": "/teams/t/channels/c/messages"}))
+    assert [i["tenant"] for i in body["items"]] == ["contoso.com"]
+    [err] = body["errors"]
+    assert err["tenant"] == GUEST_DOMAIN
+    assert err["classification"] == "scope_unavailable"
+    assert "ChannelMessage.ReadWrite" in err["required_scopes"]
+    assert err["client_id"] == rt.config.client_id
+    assert "admin" in err["hint"]
+    assert store.load()["negative"] == {}  # not negative-cached
+
+
+@respx.mock
+async def test_other_403_stays_graph_error(world, paths, store):
+    logged_in_state(store)
+    respx.get(f"{G}/sites/x").mock(
+        return_value=httpx.Response(
+            403, json={"error": {"code": "accessDenied", "message": "Access denied"}}
+        )
+    )
+    srv, _ = server(world, paths)
+    async with Client(srv) as c:
+        res = await c.call_tool("graph_get", {"path": "/sites/x", "tenant": GUEST_DOMAIN})
+    assert res.is_error
+    assert '"classification":"graph_error"' in text(res)
+    assert "scope_unavailable" not in text(res)

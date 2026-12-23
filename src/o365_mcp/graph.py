@@ -15,6 +15,7 @@ import asyncio
 import contextlib
 import email.utils
 import random
+import re
 import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -24,7 +25,7 @@ import httpx
 
 from . import limits
 from .constants import GRAPH_API_VERSIONS, GRAPH_BASE, GRAPH_HOST
-from .errors import GRAPH_ERROR, AuthError, TenantError
+from .errors import GRAPH_ERROR, SCOPE_UNAVAILABLE, SCOPE_UNAVAILABLE_HINT, AuthError, TenantError
 from .state import utcnow
 from .tenants import Tenant
 
@@ -78,6 +79,10 @@ def parse_retry_after(value: str | None) -> float | None:
     return max(0.0, min(delta, limits.RETRY_AFTER_MAX_SECONDS))
 
 
+_MISSING_SCOPE = re.compile(r"missing (scope|role) permissions|api requires one of", re.I)
+_REQUIRED = re.compile(r"requires one of '([^']+)'", re.I)
+
+
 def graph_error(tenant: Tenant | None, resp: httpx.Response) -> GraphError:
     code = message = None
     inner: dict[str, Any] = {}
@@ -90,10 +95,19 @@ def graph_error(tenant: Tenant | None, resp: httpx.Response) -> GraphError:
             inner = err.get("innerError") or err.get("innererror") or {}
     except ValueError:
         message = resp.text[:300] if resp.text else None
+    classification = GRAPH_ERROR
+    extra: dict[str, Any] = {}
+    if resp.status_code == 403 and message and _MISSING_SCOPE.search(message):
+        classification = SCOPE_UNAVAILABLE
+        extra["hint"] = SCOPE_UNAVAILABLE_HINT
+        req = _REQUIRED.search(message)
+        if req:
+            extra["required_scopes"] = [s.strip() for s in req.group(1).split(",") if s.strip()]
     return GraphError(
         {
             "tenant": tenant.label if tenant else None,
-            "classification": GRAPH_ERROR,
+            "classification": classification,
+            **extra,
             "status": resp.status_code,
             "code": code,
             "message": message,
@@ -207,7 +221,7 @@ class GraphClient:
         if resp.status_code == 401:
             raise self.tokens.unauthorized(tenant, resp.headers.get("WWW-Authenticate"))
         if resp.status_code >= 400:
-            raise graph_error(tenant, resp)
+            raise self._with_client(tenant, graph_error(tenant, resp))
         return resp
 
     async def get_json(self, tenant: Tenant, path: str, **kwargs: Any) -> dict[str, Any]:
@@ -275,6 +289,13 @@ class GraphClient:
                 return b"".join(chunks), resp.headers.get("Content-Type")
             finally:
                 await resp.aclose()
+
+    def _with_client(self, tenant: Tenant, err: GraphError) -> GraphError:
+        """scope_unavailable: say which client's token lacked the scope."""
+        client_for = getattr(self.tokens, "client_id_for", None)
+        if err.error.get("classification") == SCOPE_UNAVAILABLE and callable(client_for):
+            err.error["client_id"] = client_for(tenant)
+        return err
 
     @staticmethod
     def _too_large(tenant: Tenant, size: int, limit: int) -> GraphError:

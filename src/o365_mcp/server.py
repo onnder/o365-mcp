@@ -7,26 +7,24 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import logging
 import re
 from collections.abc import AsyncIterator
-from typing import Any
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import ToolAnnotations
 
+from . import tools_calendar, tools_files, tools_mail, tools_teams
 from .discovery import should_auto_discover
-from .fanout import CursorError, fan_out
 from .graph import graph_url
 from .runtime import Runtime
 from .selects import DEFAULT_SELECT
 from .tenants import Tenant
+from .toolkit import READ, ToolContext
 
 log = logging.getLogger(__name__)
 
-READ = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True)
+SERVICE_MODULES = (tools_mail, tools_calendar, tools_teams, tools_files)
 
 _SERVICE_PATTERNS = (
     (re.compile(r"^(me|users/[^/]+)/(messages|mailfolders|mailboxsettings)\b"), "mail"),
@@ -44,19 +42,6 @@ def service_for_path(path: str) -> str:
         if pattern.match(rel):
             return service
     return "default"
-
-
-def dumps(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
-
-
-def _finish(rt: Runtime, envelope: dict[str, Any], *, explicit_tenant: bool) -> str:
-    notices = rt.take_notices()
-    if notices:
-        envelope["notices"] = notices
-    if explicit_tenant and envelope["errors"] and not envelope["items"]:
-        raise ToolError(dumps(envelope))
-    return dumps(envelope)
 
 
 def create_server(rt: Runtime, *, auto_discover: bool = True) -> MCPServer:
@@ -96,12 +81,12 @@ def create_server(rt: Runtime, *, auto_discover: bool = True) -> MCPServer:
         ),
         lifespan=lifespan,
     )
+    ctx = ToolContext(rt, ready)
 
     @mcp.tool(name="me_get", title="Signed-in user per tenant", annotations=READ)
     async def me_get(tenant: str | None = None) -> str:
         """Return the signed-in user (`/me`) in each available tenant, or in `tenant`
         (primary domain, alias or tenant ID)."""
-        await ready()
 
         async def fetch(t: Tenant, link: str | None) -> tuple[list[dict], str | None]:
             items, nl, _ = await rt.graph.get_page(
@@ -109,8 +94,7 @@ def create_server(rt: Runtime, *, auto_discover: bool = True) -> MCPServer:
             )
             return items, nl
 
-        env = await fan_out(rt.registry, service="me", fetch=fetch, tenant=tenant)
-        return _finish(rt, env, explicit_tenant=tenant is not None)
+        return await ctx.fan(service="me", fetch=fetch, tenant=tenant)
 
     @mcp.tool(name="graph_get", title="Generic Graph GET", annotations=READ)
     async def graph_get(
@@ -126,7 +110,6 @@ def create_server(rt: Runtime, *, auto_discover: bool = True) -> MCPServer:
         `$select`, `$filter`, `$top`. Pass the returned `next` as `cursor` for the next
         page (only tenants with more data are queried).
         """
-        await ready()
         try:
             service = service_for_path(path)
         except ValueError as exc:
@@ -138,12 +121,8 @@ def create_server(rt: Runtime, *, auto_discover: bool = True) -> MCPServer:
             )
             return items, nl
 
-        try:
-            env = await fan_out(
-                rt.registry, service=service, fetch=fetch, tenant=tenant, cursor=cursor
-            )
-        except CursorError as exc:
-            raise ToolError(str(exc)) from exc
-        return _finish(rt, env, explicit_tenant=tenant is not None)
+        return await ctx.fan(service=service, fetch=fetch, tenant=tenant, cursor=cursor)
 
+    for module in SERVICE_MODULES:
+        module.register(mcp, ctx)
     return mcp

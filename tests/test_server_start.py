@@ -43,7 +43,7 @@ async def test_start_and_list_tools_without_network(paths, store, no_network, mo
     before = paths.state.read_text()
     async with Client(create_server(rt)) as client:
         names = {t.name for t in (await client.list_tools()).tools}
-    assert names == {"me_get", "graph_get"}
+    assert {"me_get", "graph_get"} <= names
     assert calls == []
     assert paths.state.read_text() == before
 
@@ -65,7 +65,7 @@ def test_cli_serve_starts_without_network(paths, store, no_network, monkeypatch,
 
     monkeypatch.setattr(MCPServer, "run", fake_run)
     assert cli.main(["--config", str(paths.config), "serve"]) == 0
-    assert listed == [{"me_get", "graph_get"}]
+    assert len(listed) == 1 and {"me_get", "graph_get"} <= listed[0]
     assert calls == []
 
 
