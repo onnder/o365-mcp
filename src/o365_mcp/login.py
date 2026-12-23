@@ -60,7 +60,11 @@ def print_error(
     dynamic_client: bool = False,
 ) -> None:
     info = structured_error(
-        result, tenant_label=tenant_label, is_home=is_home, dynamic_client=dynamic_client
+        result,
+        tenant_label=tenant_label,
+        is_home=is_home,
+        dynamic_client=dynamic_client,
+        interactive=True,
     )
     print("Login failed (no retry).", file=err)
     for key in (

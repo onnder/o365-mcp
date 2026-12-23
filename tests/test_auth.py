@@ -312,3 +312,13 @@ def test_guest_consent_required_has_no_login_command(paths, store):
     assert guest["command"] is None
     assert "admin consent" in guest["hint"]
     assert home["command"] == "o365-mcp login"
+
+
+def test_silent_consent_errors_keep_their_classification():
+    from o365_mcp.errors import structured_error
+
+    # Silent (server) path is unchanged: interactive defaults to False.
+    e = structured_error(err_result(65001), tenant_label=GUEST_DOMAIN, is_home=False)
+    assert e["classification"] == CONSENT_REQUIRED
+    denied = structured_error({"error": "access_denied"}, tenant_label=GUEST_DOMAIN, is_home=False)
+    assert denied["classification"] == LOGIN_REQUIRED

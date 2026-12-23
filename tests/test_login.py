@@ -178,3 +178,51 @@ def test_fallback_client_is_graph_cli(world, paths):
     login(world, paths, config=parse_config({}))
     assert world.apps[0].client_id == "14d82eec-204b-4c2f-b7e8-296a70dab67e"
     assert world.apps[0].client_id != CLIENT
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        # "Need admin approval" -> "Return to the application without granting consent"
+        {"error": "access_denied", "error_description": "The user has denied access."},
+        err_result(65001, "invalid_grant"),
+        err_result(65004, "access_denied"),
+        err_result(90094, "invalid_grant"),
+        err_result(90095, "invalid_grant"),
+    ],
+)
+def test_guest_consent_refusal_is_admin_guest_not_login_required(
+    world, paths, store, monkeypatch, result
+):
+    logged_in_state(store)
+
+    def cache_with_identity(p):
+        import msal
+
+        cache = msal.SerializableTokenCache()
+        seed_cache(cache)
+        return cache
+
+    monkeypatch.setattr(login_mod, "build_token_cache", cache_with_identity)
+    world.interactive = result
+    code, _, _, err = login(world, paths, tenant=GUEST_DOMAIN)
+    assert code == 1
+    assert interactive_calls(world) == ["interactive"]
+    assert "classification: admin_guest_tenant" in err
+    assert "login_required" not in err
+    assert "do not repeat the login" in err
+    assert "One interactive login is needed" not in err
+
+
+def test_home_access_denied_is_admin_home(world, paths):
+    world.interactive = {"error": "access_denied", "error_description": "denied"}
+    code, _, _, err = login(world, paths)
+    assert code == 1
+    assert "classification: admin_home_tenant" in err
+
+
+def test_interactive_flag_does_not_change_other_errors(world, paths):
+    world.interactive = err_result(50076, "interaction_required")
+    code, _, _, err = login(world, paths)
+    assert code == 1
+    assert "classification: login_required" in err

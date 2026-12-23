@@ -46,6 +46,10 @@ _ADMIN_OF_TARGET = {
 _ADMIN_HOME = {500212, 500021, 53011, 50053}
 _CONSENT = {65001, 65004, 90094, 90095}
 _LOGIN = {50058, 50074, 50076, 50078, 50079, 50126, 50133, 50173, 70043, 700082, 70044}
+# After an interactive attempt these mean "user consent is not allowed here": the
+# "Need admin approval" page, or the user leaving it ("Return to the application
+# without granting consent" ends as access_denied without AADSTS codes).
+_INTERACTIVE_ADMIN_CONSENT = {65001, 65004, 90094, 90095}
 _CONFIG = {50011, 50196, 65005, 70011, 90002, 7000218}
 
 
@@ -106,6 +110,12 @@ _HINTS = {
 }
 
 
+ADMIN_CONSENT_HINT = (
+    "Admin consent is required in this tenant (user consent is not allowed for this client). "
+    "Ask the tenant admin to grant consent; do not repeat the login."
+)
+
+
 def first_line(text: str | None) -> str | None:
     if not text:
         return None
@@ -119,12 +129,35 @@ def structured_error(
     is_home: bool,
     classification: str | None = None,
     dynamic_client: bool = False,
+    interactive: bool = False,
 ) -> dict[str, Any]:
-    """Build the structured error from an MSAL error dict (or None)."""
+    """Build the structured error from an MSAL error dict (or None).
+
+    ``interactive``: the error ended an interactive login. Consent errors and
+    ``access_denied`` there mean the admin of the target tenant has to act.
+    """
     result = result or {}
     codes = [int(c) for c in result.get("error_codes", []) if str(c).isdigit()]
     err = result.get("error")
     cls = classification or classify(codes, err, is_home=is_home)
+    if (
+        interactive
+        and classification is None
+        and (err == "access_denied" or set(codes) & _INTERACTIVE_ADMIN_CONSENT)
+    ):
+        cls = ADMIN_HOME if is_home else ADMIN_GUEST
+        return {
+            "tenant": tenant_label,
+            "classification": cls,
+            "error": err,
+            "error_codes": codes,
+            "message": first_line(result.get("error_description")) or ADMIN_CONSENT_HINT,
+            "correlation_id": result.get("correlation_id"),
+            "trace_id": result.get("trace_id"),
+            "timestamp": result.get("timestamp") or utcnow(),
+            "command": None,
+            "hint": ADMIN_CONSENT_HINT,
+        }
     return {
         "tenant": tenant_label,
         "classification": cls,
