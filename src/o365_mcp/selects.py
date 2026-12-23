@@ -17,7 +17,7 @@ DEFAULT_SELECT = {
     ),
     "mailFolder": "id,displayName,parentFolderId,childFolderCount,totalItemCount,unreadItemCount",
     "attachment": "id,name,contentType,size,isInline,lastModifiedDateTime",
-    "event": "id,subject,start,end,location,organizer,attendees,isOnlineMeeting,webLink",
+    "event": ("id,subject,start,end,isAllDay,location,organizer,attendees,isOnlineMeeting,webLink"),
     "event_full": (
         "id,subject,start,end,location,locations,organizer,attendees,isOnlineMeeting,"
         "onlineMeeting,webLink,body,isAllDay,isCancelled,showAs,sensitivity,recurrence,"

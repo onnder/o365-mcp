@@ -101,10 +101,33 @@ Po zmene kódu zvýš `O365_MCP_VERSION`, aby OpenCode server reštartoval.
 |---|---|
 | `o365_me_get(tenant?)` | `/me` v každom dostupnom tenante alebo v `tenant` |
 | `o365_graph_get(path, tenant?, params?, cursor?)` | ľubovoľný Graph GET; bez `tenant` fan-out; `next` z výsledku pošli ako `cursor` |
+| `o365_mail_search(query, folder?, top?, cursor?)` | KQL vyhľadávanie v maili (`$search`), len home tenant |
+| `o365_mail_list(folder?, since?, unread_only?, folders?, top?, cursor?)` | maily v priečinku (predvolene inbox), najnovšie prvé; `folders=true` vypíše priečinky |
+| `o365_mail_get(id, max_chars?, offset?)` | celý mail, telo ako text, zoznam príloh s `kind` (file, item, reference) |
+| `o365_mail_read(message_id, attachment_id, max_chars?, offset?, pages?, sheet?)` | text prílohy (docx, xlsx, pptx, pdf, eml, html, text); vložený mail ako eml |
+| `o365_calendar_list(start?, end?, calendar?, calendars?, timezone?, top?, cursor?)` | udalosti v rozsahu (`calendarView`, predvolene 7 dní), časy v `timezone` (IANA); `calendars=true` vypíše kalendáre |
+| `o365_calendar_get(id, timezone?, max_chars?, offset?)` | jedna udalosť s telom ako text |
+| `o365_teams_list(team?, tenant?, top?, cursor?)` | tímy (fan-out), s `team` jeho kanály |
+| `o365_teams_read(team, channel, tenant, since?, replies?, top?, cursor?)` | správy kanála ako text; bez admin consentu `scope_unavailable` |
+| `o365_chats_list(tenant?, top?, cursor?)` | chaty s náhľadom poslednej správy (fan-out) |
+| `o365_chats_read(chat, tenant, since?, top?, cursor?)` | správy chatu ako text |
+| `o365_files_search(query, tenant?, top?, cursor?)` | Microsoft Search pre súbory (aj zdieľané), fan-out |
+| `o365_files_list(path?, drive?, site?, tenant?, top?, cursor?)` | obsah priečinka: OneDrive (home), knižnica (`drive`) alebo site |
+| `o365_files_get(item?, drive?, url?, tenant?)` | metadáta súboru podľa ID, cesty v OneDrive alebo odkazu |
+| `o365_files_read(item?, drive?, url?, tenant?, max_chars?, offset?, pages?, sheet?)` | text súboru; staré formáty do 2 MB cez Graph `?format=pdf`; limit 50 MB |
+| `o365_sites_list(query?, tenant?, top?, cursor?)` | SharePoint sites: vyhľadávanie alebo sledované (fan-out) |
+| `o365_sites_get(site, tenant)` | site podľa ID alebo URL vrátane knižníc (`drives`) |
 
 Výstup je kompaktný JSON:
 `{items:[{tenant,…}], skipped:[{tenant,reason}], errors:[{tenant,classification,error_codes,correlation_id,command,…}], next, tenants}`.
 Cesty k mailu, kalendáru a people guest tenanty preskočia (`service_unavailable_for_guest`).
+Objekty s ID (tím, kanál, chat, súbor z knižnice, site) patria jednému tenantu: pri ďalšom
+volaní pošli `tenant` z položky. Všetky tooly vlny 1 len čítajú (`readOnlyHint`).
+
+Texty (telá mailov a správ, prílohy, súbory) majú `max_chars` (predvolene 50 000) a pri
+orezaní `truncated: true` a `next_offset`. PDF bez textovej vrstvy vráti varovanie
+`no_text_layer`. Graph 403 pre chýbajúce oprávnenie má klasifikáciu `scope_unavailable`
+s `required_scopes` a nejde do negatívnej cache.
 
 ## Smoke test
 
@@ -112,6 +135,7 @@ Spúšťa používateľ, len čítanie:
 
 ```bash
 .venv/bin/python scripts/smoke.py --wave 0 [--guest fabrikam.com]
+.venv/bin/python scripts/smoke.py --wave 1 [--guest fabrikam.com]   # tooly vlny 1, len počty
 ```
 
 ## Vývoj

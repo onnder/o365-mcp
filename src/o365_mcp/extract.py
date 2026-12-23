@@ -365,6 +365,22 @@ def _decode(data: bytes) -> str:
 
 # --- entry point -------------------------------------------------------------------------
 
+LOCAL_FORMATS = frozenset({"pdf", "docx", "xlsx", "xlsm", "pptx", "eml", "html"}) | TEXT_EXTENSIONS
+
+
+def check_supported(name: str | None, content_type: str | None = None) -> str:
+    """Raise UnsupportedFormat before a download when the name/type already tells.
+
+    An unknown format (no extension, unknown content type) passes: the bytes decide
+    (e.g. the PDF signature).
+    """
+    fmt = detect_format(name, content_type)
+    if fmt in PDF_FALLBACK_EXTENSIONS:
+        raise UnsupportedFormat(fmt, pdf_fallback=True)
+    if fmt and fmt not in LOCAL_FORMATS:
+        raise UnsupportedFormat(fmt)
+    return fmt
+
 
 def extract(
     data: bytes,

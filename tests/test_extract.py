@@ -237,3 +237,13 @@ def test_body_text():
     assert body_text({"contentType": "html", "content": "<b>x</b>"}) == "x"
     assert body_text({"contentType": "text", "content": " y "}) == "y"
     assert body_text(None) == ""
+
+
+def test_check_supported_before_download():
+    assert ex.check_supported("a.docx") == "docx"
+    assert ex.check_supported(None, None) == ""  # unknown: the bytes decide
+    with pytest.raises(ex.UnsupportedFormat) as e:
+        ex.check_supported("old.xls")
+    assert e.value.pdf_fallback
+    with pytest.raises(ex.UnsupportedFormat):
+        ex.check_supported("photo.png")

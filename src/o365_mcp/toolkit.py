@@ -28,6 +28,7 @@ from .extract import (
     MAX_CHARS_DEFAULT,
     ExtractionError,
     UnsupportedFormat,
+    check_supported,
     extract,
 )
 from .fanout import CursorError, Fetch, fan_out
@@ -176,6 +177,7 @@ class ToolContext:
 
         Raises UnsupportedFormat (callers may try a PDF conversion) or TenantError.
         """
+        check_supported(name, content_type)  # before downloading anything
         if size is not None and size > max_bytes:
             raise extraction_error(
                 tenant, "too_large", f"{name or 'file'} has {size} bytes, limit is {max_bytes}"

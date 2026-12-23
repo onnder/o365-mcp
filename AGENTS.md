@@ -68,11 +68,18 @@ aby OpenCode server reštartoval.
 | `discovery.py` | ARM `GET /tenants` |
 | `graph.py` | async Graph klient: retry, semafory, download, upload session, monitor |
 | `fanout.py` | fan-out cez tenanty, kurzor `next` |
-| `server.py` | MCP tooly |
+| `server.py` | MCP server, `me_get`, `graph_get`, registrácia služieb |
+| `toolkit.py` | spoločné pre tooly: fan-out, volanie v jednom tenante, argumenty, stiahnutie + extrakcia |
+| `tools_mail.py`, `tools_calendar.py` | mail a kalendár (len home tenant) |
+| `tools_teams.py` | tímy, kanály, chaty; `scope_unavailable` pri chýbajúcom admin-only scope |
+| `tools_files.py` | súbory (Search API, OneDrive, knižnice, `?format=pdf`) a sites |
+| `extract.py`, `htmltext.py` | text z docx/xlsx/pptx/pdf/eml a HTML → text |
+| `selects.py`, `limits.py` | predvolené `$select`, limity a throttling |
 | `cli.py` | `serve`, `login`, `logout`, `tenants`, `status` |
 
 Testy používajú len fiktívne fakes (`tests/conftest.py`): MSAL je nahradený `FakeApp`,
-HTTP cez `respx` alebo `httpx.MockTransport`.
+HTTP cez `respx` alebo `httpx.MockTransport`. PDF vzorky v `tests/fixtures/` generuje
+`tests/fixtures/make_pdfs.py` (fiktívny obsah, font DejaVu).
 
 `scripts/legacy/` obsahuje skripty starej verzie, prenesené bez refactoru. Používajú staré
 API a nie sú funkčné; ruff a pyright ich vynechávajú.
