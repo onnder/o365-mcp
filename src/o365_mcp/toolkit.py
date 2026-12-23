@@ -148,11 +148,12 @@ class ToolContext:
         *,
         params: dict[str, Any] | None = None,
         service: str = "default",
+        headers: dict[str, str] | None = None,
         transform: Callable[[dict[str, Any]], dict[str, Any]] = compact,
     ) -> tuple[list[dict[str, Any]], str | None]:
         """One Graph page, transformed; for ``fan()`` fetchers."""
         items, next_link, _ = await self.rt.graph.get_page(
-            tenant, path, params=params, next_link=link, service=service
+            tenant, path, params=params, next_link=link, service=service, headers=headers
         )
         return [transform(i) for i in items], next_link
 

@@ -238,12 +238,18 @@ class GraphClient:
         params: dict[str, Any] | None = None,
         next_link: str | None = None,
         service: str = "default",
+        headers: dict[str, str] | None = None,
     ) -> tuple[list[dict[str, Any]], str | None, dict[str, Any]]:
-        """One page: (items, @odata.nextLink, raw body). A non-collection is one item."""
+        """One page: (items, @odata.nextLink, raw body). A non-collection is one item.
+
+        ``headers`` (e.g. ``Prefer``, ``ConsistencyLevel``) are sent on every page.
+        """
         if next_link:
-            body = await self.get_json(tenant, next_link, service=service)
+            body = await self.get_json(tenant, next_link, service=service, headers=headers)
         else:
-            body = await self.get_json(tenant, path, params=params, service=service)
+            body = await self.get_json(
+                tenant, path, params=params, service=service, headers=headers
+            )
         if isinstance(body.get("value"), list):
             items = body["value"]
         else:
