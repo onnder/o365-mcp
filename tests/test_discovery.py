@@ -16,7 +16,7 @@ from conftest import (
 )
 
 from o365_mcp.constants import ARM_DEFAULT_SCOPE, ARM_TENANTS_URL
-from o365_mcp.discovery import discover, should_run_at_start
+from o365_mcp.discovery import discover, should_auto_discover
 from o365_mcp.runtime import build_runtime
 from o365_mcp.tenants import TenantRegistry
 
@@ -85,10 +85,10 @@ async def test_without_arm_consent_include_is_used_with_warning(world, paths, st
     assert [t.label for t in rt.registry.all()] == ["contoso.com", GUEST_DOMAIN]
     # an ARM failure must not block Graph in the home tenant
     assert store.load()["negative"] == {}
-    # same epoch: server start does not repeat it; after login it does
-    assert not should_run_at_start(store.load())
+    # same epoch: the server does not repeat it automatically; after login it does
+    assert not should_auto_discover(store.load())
     store.record_login(None)
-    assert should_run_at_start(store.load())
+    assert should_auto_discover(store.load())
 
 
 @respx.mock
@@ -106,5 +106,5 @@ async def test_foreign_next_link_is_rejected(world, paths, store):
 
 
 @pytest.mark.parametrize("status", ["never", "ok"])
-def test_should_run_at_start(status):
-    assert should_run_at_start({"login_epoch": 1, "discovery": {"status": status, "epoch": 1}})
+def test_should_auto_discover(status):
+    assert should_auto_discover({"login_epoch": 1, "discovery": {"status": status, "epoch": 1}})

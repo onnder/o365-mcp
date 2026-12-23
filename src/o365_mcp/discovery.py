@@ -1,7 +1,8 @@
 """Tenant discovery through ARM ``GET /tenants`` (spec §3.1, research 16 §2).
 
-Runs at ``login``, at server start and on ``tenants refresh``. The ARM token is
-acquired silently in the home tenant. Without ARM consent the ``include`` list from
+Runs at ``login``, on ``tenants refresh`` and lazily on the first tool call after the
+server started (never at process start: starting the server makes no network call).
+The ARM token is acquired silently in the home tenant. Without ARM consent the ``include`` list from
 config.toml is used and a warning is reported. A failed discovery is remembered
 with the login epoch, so a server restart does not repeat it until the next login
 or ``tenants refresh``.
@@ -52,7 +53,8 @@ async def fetch_tenants(http: httpx.AsyncClient, token: str) -> list[dict[str, A
     return out
 
 
-def should_run_at_start(data: dict[str, Any]) -> bool:
+def should_auto_discover(data: dict[str, Any]) -> bool:
+    """Automatic (lazy) discovery in the server: skip it after a failure in this epoch."""
     disc = data.get("discovery") or {}
     return not (disc.get("status") == "error" and disc.get("epoch") == data.get("login_epoch"))
 

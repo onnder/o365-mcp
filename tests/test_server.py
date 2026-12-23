@@ -19,7 +19,7 @@ G = "https://graph.microsoft.com/v1.0"
 
 def server(world, paths, **cfg):
     rt = build_runtime(paths.config, config=make_config(**cfg), app_factory=world.factory, cache=1)
-    return create_server(rt, discover_at_start=False), rt
+    return create_server(rt, auto_discover=False), rt
 
 
 def text(result) -> str:

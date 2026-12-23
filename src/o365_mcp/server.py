@@ -17,7 +17,7 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from .discovery import should_run_at_start
+from .discovery import should_auto_discover
 from .fanout import CursorError, fan_out
 from .graph import graph_url
 from .runtime import Runtime
@@ -59,15 +59,14 @@ def _finish(rt: Runtime, envelope: dict[str, Any], *, explicit_tenant: bool) -> 
     return dumps(envelope)
 
 
-def create_server(rt: Runtime, *, discover_at_start: bool = True) -> MCPServer:
+def create_server(rt: Runtime, *, auto_discover: bool = True) -> MCPServer:
+    """Build the MCP server. Starting it makes no network call: tenant discovery runs
+    lazily on the first tool call (once per process, shared by concurrent calls)."""
     discovery_task: asyncio.Task | None = None
+    discovery_started = False
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: MCPServer) -> AsyncIterator[None]:
-        nonlocal discovery_task
-        data = rt.store.load()
-        if discover_at_start and data.get("identity") and should_run_at_start(data):
-            discovery_task = asyncio.create_task(rt.discover())
         try:
             yield
         finally:
@@ -76,7 +75,13 @@ def create_server(rt: Runtime, *, discover_at_start: bool = True) -> MCPServer:
             await rt.aclose()
 
     async def ready() -> None:
-        # Tools wait for the start-up discovery so they see the current tenant list.
+        # First tool call after start: one discovery, awaited by every concurrent caller.
+        nonlocal discovery_task, discovery_started
+        if not discovery_started:
+            discovery_started = True
+            data = rt.store.load()
+            if auto_discover and data.get("identity") and should_auto_discover(data):
+                discovery_task = asyncio.create_task(rt.discover())
         if discovery_task is not None and not discovery_task.done():
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(asyncio.shield(discovery_task), timeout=20)

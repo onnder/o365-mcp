@@ -31,7 +31,9 @@ refreshu ho nemaže. Parameter `authority` v `acquire_token_silent` však ignoru
    ho až zmena token cache alebo `tenants refresh`. Tak nevzniká slučka zlyhaných
    non-interactive sign-inov v cudzom tenante.
 6. **Discovery tenantov cez ARM `GET /tenants`** (delegated `user_impersonation`) pri logine,
-   pri štarte servera a pri `tenants refresh`. Bez ARM consentu platí `include` z configu.
+   pri `tenants refresh` a lenivo pri prvom volaní toolu po štarte servera (jedna discovery
+   zdieľaná súbežnými volaniami; samotný štart servera nerobí žiadne sieťové volanie). Bez ARM
+   consentu platí `include` z configu.
 7. **Fan-out:** čítanie a vyhľadávanie bez parametra `tenant` ide súbežne cez všetky dostupné
    tenanty. Výstup `{items:[{tenant,…}], skipped, errors, next}`; chyba jedného tenantu
    neovplyvní ostatné. Zápis vyžaduje explicitný `tenant` (okrem služieb len v home tenante).
