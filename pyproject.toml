@@ -3,6 +3,8 @@ name = "o365-mcp"
 version = "2.0.0.dev0"
 description = "Tenant-agnostic MCP server for Microsoft 365 (Graph) for one identity across its home and guest tenants"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.13"
 dependencies = [
     "httpx==0.29.0",
