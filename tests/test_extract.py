@@ -247,3 +247,32 @@ def test_check_supported_before_download():
     assert e.value.pdf_fallback
     with pytest.raises(ex.UnsupportedFormat):
         ex.check_supported("photo.png")
+
+
+def test_content_wins_over_a_wrong_extension():
+    """Seen live: a .pdf in SharePoint that is really a docx (zip)."""
+    r = ex.extract(make_docx(), name="contract.pdf", content_type="application/pdf")
+    assert r.format == "docx"
+    assert "Zápisnica" in r.text
+    assert r.warnings[0] == "content is docx, not pdf as the name says"
+    p = ex.extract((FIX / "sample.pdf").read_bytes(), name="report.docx")
+    assert p.format == "pdf" and DIA in p.text
+
+
+def test_sniff_format():
+    assert ex.sniff_format(make_xlsx()) == "xlsx"
+    assert ex.sniff_format(make_pptx()) == "pptx"
+    assert ex.sniff_format(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1rest") == "ole2"
+    assert ex.sniff_format(b"hello") == ""
+    with pytest.raises(ex.UnsupportedFormat) as e:
+        ex.extract(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1rest", name="old-but-renamed.docx")
+    assert e.value.pdf_fallback
+
+
+def test_request_urls_are_never_logged():
+    import logging
+
+    import o365_mcp.graph  # noqa: F401  (sets the levels on import)
+
+    assert logging.getLogger("httpx").getEffectiveLevel() >= logging.WARNING
+    assert logging.getLogger("httpcore").getEffectiveLevel() >= logging.WARNING

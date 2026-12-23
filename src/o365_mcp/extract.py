@@ -18,6 +18,7 @@ import email
 import email.policy
 import io
 import logging
+import zipfile
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -112,6 +113,29 @@ def detect_format(name: str | None, content_type: str | None = None) -> str:
         return ext
     ct = (content_type or "").split(";", 1)[0].strip().lower()
     return _CONTENT_TYPES.get(ct, "")
+
+
+_OOXML_PARTS = (("word/", "docx"), ("xl/", "xlsx"), ("ppt/", "pptx"))
+_OLE2 = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+
+
+def sniff_format(data: bytes) -> str:
+    """Format from the content itself: PDF, OOXML (zip parts) or legacy OLE2 Office."""
+    if data[:5] == b"%PDF-" or (b"%PDF-" in data[:1024] and data[:2] != b"PK"):
+        return "pdf"
+    if data[:4] == b"PK\x03\x04":
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                names = zf.namelist()
+        except zipfile.BadZipFile:
+            return ""
+        for prefix, fmt in _OOXML_PARTS:
+            if any(n.startswith(prefix) for n in names):
+                return fmt
+        return "zip"
+    if data[:8] == _OLE2:
+        return "ole2"
+    return ""
 
 
 # --- helpers ---------------------------------------------------------------------
@@ -392,7 +416,22 @@ def extract(
 ) -> Extracted:
     """Extract text. Raises UnsupportedFormat or ExtractionError."""
     fmt = detect_format(name, content_type)
-    if fmt == "pdf" or (not fmt and data[:5] == b"%PDF-"):
+    sniffed = sniff_format(data)
+    warnings: list[str] = []
+    if sniffed in ("pdf", "docx", "xlsx", "pptx") and sniffed != fmt:
+        if not (fmt == "xlsm" and sniffed == "xlsx"):
+            if fmt:
+                warnings.append(f"content is {sniffed}, not {fmt} as the name says")
+            fmt = sniffed
+    elif sniffed == "ole2" and fmt in ("pdf", "docx", "xlsx", "xlsm", "pptx", ""):
+        raise UnsupportedFormat(fmt or "ole2", pdf_fallback=True)
+    result = _extract(data, fmt, pages, sheet)
+    result.warnings[:0] = warnings
+    return result
+
+
+def _extract(data: bytes, fmt: str, pages: str | None, sheet: str | None) -> Extracted:
+    if fmt == "pdf":
         return _pdf(data, pages)
     if fmt in PDF_FALLBACK_EXTENSIONS:
         raise UnsupportedFormat(fmt, pdf_fallback=True)

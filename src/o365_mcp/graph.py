@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import email.utils
+import logging
 import random
 import re
 import time
@@ -30,6 +31,11 @@ from .state import utcnow
 from .tenants import Tenant
 
 USER_AGENT = "o365-mcp/2"
+
+# httpx logs every request URL at INFO; download URLs carry pre-authenticated tokens
+# (SharePoint ``tempauth``), so request logging stays off whatever the root level is.
+for _name in ("httpx", "httpcore"):
+    logging.getLogger(_name).setLevel(logging.WARNING)
 
 
 class TokenSource(Protocol):
