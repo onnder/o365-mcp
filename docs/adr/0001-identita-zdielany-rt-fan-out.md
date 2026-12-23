@@ -51,3 +51,14 @@ refreshu ho nemaže. Parameter `authority` v `acquire_token_silent` však ignoru
 - Pre tenant s `client_override` treba samostatný login (iný client = iný refresh token).
 - Klasifikácia chýb (`admin_guest_tenant`, `admin_home_tenant`, `login_required`,
   `consent_required`, plus technické `config_error` a `transient`) hovorí, kto má konať.
+
+## Zistenia z praxe
+
+- 2026-12-23: ARM `GET /tenants` vracia `tenantCategory = "Home"` aj pre B2B guest tenanty.
+  Home tenant sa preto určuje len z identity (`tid` v ID tokene pri logine), `tenantCategory`
+  sa iba zobrazuje.
+- 2026-12-23: ARM `defaultDomain` je pri guest tenantoch `*.onmicrosoft.com`. Vlastné domény
+  sú v zozname `domains` a identifikátor tenantu sa rozlišuje aj podľa nich.
+- 2026-12-23: prvý silent pokus do guest tenantu bez consentu pre app skončí `AADSTS65001`
+  ešte pred vyhodnotením Conditional Access. MFA trust a blok device code sa teda dajú overiť
+  až po udelení consentu.
