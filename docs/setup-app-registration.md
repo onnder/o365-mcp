@@ -30,7 +30,8 @@ Skript nastaví:
 - multitenant (`AzureADMultipleOrgs`), public client, redirect `http://localhost`,
 - povolené public client flows (pre `login --device-code`),
 - static permissions: Graph `openid profile offline_access User.Read` + Tier A + Tier B
-  (`ChannelMessage.ReadWrite`, `OnlineMeetingTranscript.Read.All`, voliteľne
+  (`ChannelMessage.Read.All` na čítanie správ kanála, `ChannelMessage.ReadWrite` na ich úpravu,
+  `OnlineMeetingTranscript.Read.All`, voliteľne
   `CallTranscripts.Read.All` cez `--call-transcripts`) + Azure Service Management
   `user_impersonation`,
 - enterprise app s **user assignment required** a priradením prihláseného používateľa,

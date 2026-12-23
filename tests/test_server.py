@@ -209,3 +209,72 @@ async def test_other_403_stays_graph_error(world, paths, store):
     assert res.is_error
     assert '"classification":"graph_error"' in text(res)
     assert "scope_unavailable" not in text(res)
+
+
+def _missing_scope(req: httpx.Request) -> httpx.Response:
+    if req.headers["Authorization"].endswith("old"):
+        return httpx.Response(
+            403,
+            json={
+                "error": {
+                    "code": "Forbidden",
+                    "message": "Missing scope permissions on the request. API requires one of "
+                    "'ChannelMessage.Read.All'. Scopes on the request 'User.Read'",
+                }
+            },
+        )
+    return httpx.Response(200, json={"value": [{"id": "m1"}]})
+
+
+def _token_world(world):
+    """Cached token 'old' until a forced refresh, then 'new' (consent granted meanwhile)."""
+
+    def silent(app, scopes):
+        forced = any(c[3].get("force_refresh") for c in world.calls if c[0] == "silent")
+        return {"access_token": "at-new" if forced else "at-old", "expires_in": 3600}
+
+    world.silent_default = silent
+
+
+@respx.mock
+async def test_scope_unavailable_forces_one_refresh_and_retries(world, paths, store):
+    """A permission granted after the cached token was issued: one forced silent refresh."""
+    logged_in_state(store)
+    _token_world(world)
+    route = respx.get(f"{G}/teams/t/channels/c/messages").mock(side_effect=_missing_scope)
+    srv, _ = server(world, paths)
+    async with Client(srv) as c:
+        body = payload(
+            await c.call_tool(
+                "graph_get", {"path": "/teams/t/channels/c/messages", "tenant": "contoso.com"}
+            )
+        )
+    assert body["items"] == [{"tenant": "contoso.com", "id": "m1"}]
+    assert route.call_count == 2
+    forced = [c for c in world.calls if c[0] == "silent" and c[3].get("force_refresh")]
+    assert len(forced) == 1
+    assert "interactive" not in world.names()
+
+
+@respx.mock
+async def test_forced_refresh_at_most_once_per_interval(world, paths, store):
+    logged_in_state(store)
+    world.silent_default = lambda app, scopes: {"access_token": "at-old", "expires_in": 3600}
+    route = respx.get(f"{G}/teams/t/channels/c/messages").mock(side_effect=_missing_scope)
+    srv, rt = server(world, paths)
+    rt.aclose = _noop  # several calls on one server
+    async with Client(srv) as c:
+        for _ in range(3):
+            res = await c.call_tool(
+                "graph_get", {"path": "/teams/t/channels/c/messages", "tenant": "contoso.com"}
+            )
+            assert res.is_error and "scope_unavailable" in text(res)
+    forced = [c for c in world.calls if c[0] == "silent" and c[3].get("force_refresh")]
+    assert len(forced) == 1  # first call only; then 403 straight away
+    assert route.call_count == 4  # 1st call: request + retry; 2nd and 3rd: one request each
+    rt.provider._clock = lambda: 10**9  # interval passed
+    assert await rt.provider.refresh_for_missing_scope(rt.registry.resolve("contoso.com"))
+
+
+async def _noop() -> None:
+    return None

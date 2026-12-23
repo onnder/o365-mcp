@@ -6,8 +6,9 @@ Graph v1.0 facts these tools rely on (verified on Microsoft Learn):
   id, displayName, description, isArchived and tenantId are populated.
 * ``/teams/{id}/channels``: supports ``$filter`` and ``$select`` only (no ``$top``).
 * ``/teams/{t}/channels/{c}/messages``: ``$top`` (max 50) and ``$expand=replies`` only;
-  no ``$filter``/``$orderby``/``$select``. Needs ``ChannelMessage.Read.All`` (the
-  ``ChannelMessage.ReadWrite`` Tier B scope), which a guest tenant may not have consented.
+  no ``$filter``/``$orderby``/``$select``. Needs ``ChannelMessage.Read.All`` (Tier B,
+  admin consent; ``ChannelMessage.ReadWrite`` is not enough), which a guest tenant may not
+  have consented.
 * ``/me/chats``: ``$top`` (max 50), ``$expand`` (members, lastMessagePreview) and
   ``$orderby=lastMessagePreview/createdDateTime desc``.
 * ``/me/chats/{id}/messages``: ``$top`` (max 50), ``$orderby`` (lastModifiedDateTime or
@@ -170,7 +171,7 @@ def register(mcp: MCPServer, ctx: ToolContext) -> None:
         """Read the messages of a Teams channel, newest activity first.
 
         Bodies are converted from HTML to plain text. Requires the admin-only scope
-        `ChannelMessage.ReadWrite` (Tier B); where it is not consented (typical for a
+        `ChannelMessage.Read.All` (Tier B); where it is not consented (typical for a
         guest tenant) the call fails with classification `scope_unavailable`.
 
         Args:

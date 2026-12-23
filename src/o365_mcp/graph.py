@@ -214,8 +214,10 @@ class GraphClient:
         """Authenticated Graph request with retry. Raises GraphError / AuthError."""
         url = graph_url(path)
 
+        fresh: str | None = None
+
         async def send() -> httpx.Response:
-            token = await self.tokens.token(tenant)
+            token = fresh or await self.tokens.token(tenant)
             hdrs = {"Authorization": f"Bearer {token}", **(headers or {})}
             await self._respect_interval(tenant, service)
             return await self.http.request(
@@ -224,10 +226,20 @@ class GraphClient:
 
         async with self._semaphore(tenant, service):
             resp = await self._with_retry(send)
+            err = graph_error(tenant, resp) if resp.status_code >= 400 else None
+            if err is not None and err.error.get("classification") == SCOPE_UNAVAILABLE:
+                # The token may predate a newly granted permission: renew it once, retry once.
+                refresh: Callable[[Tenant], Awaitable[str | None]] | None = getattr(
+                    self.tokens, "refresh_for_missing_scope", None
+                )
+                fresh = await refresh(tenant) if refresh is not None else None
+                if fresh:
+                    resp = await self._with_retry(send)
+                    err = graph_error(tenant, resp) if resp.status_code >= 400 else None
         if resp.status_code == 401:
             raise self.tokens.unauthorized(tenant, resp.headers.get("WWW-Authenticate"))
-        if resp.status_code >= 400:
-            raise self._with_client(tenant, graph_error(tenant, resp))
+        if err is not None:
+            raise self._with_client(tenant, err)
         return resp
 
     async def get_json(self, tenant: Tenant, path: str, **kwargs: Any) -> dict[str, Any]:

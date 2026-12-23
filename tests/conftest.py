@@ -94,7 +94,7 @@ class FakeApp:
     def acquire_token_silent_with_error(
         self, scopes: list[str], account: dict[str, Any] | None, **kw: Any
     ) -> dict[str, Any] | None:
-        self._record("silent", scopes=scopes)
+        self._record("silent", scopes=scopes, **kw)
         result: Any = self.world.silent.get(self.tenant, self.world.silent_default)
         if callable(result):
             result = result(self, scopes)

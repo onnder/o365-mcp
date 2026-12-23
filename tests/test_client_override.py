@@ -55,7 +55,14 @@ EXPECTED_GUEST_SCOPES = [
     "ChannelMessage.Send",
     "OnlineMeetings.Read",
 ]
-FORBIDDEN_FOR_GUEST = ("Mail.", "Calendars.", "People.", "ChannelMessage.ReadWrite", "Transcript")
+FORBIDDEN_FOR_GUEST = (
+    "Mail.",
+    "Calendars.",
+    "People.",
+    "ChannelMessage.Read.All",
+    "ChannelMessage.ReadWrite",
+    "Transcript",
+)
 
 
 def override_config(**extra: Any) -> Config:

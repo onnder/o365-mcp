@@ -51,7 +51,8 @@ TIER_A = [
     "ChannelMessage.Send",
     "OnlineMeetings.Read",
 ]
-TIER_B = ["ChannelMessage.ReadWrite", "OnlineMeetingTranscript.Read.All"]
+# ChannelMessage.Read.All reads channel messages; ChannelMessage.ReadWrite alone does not.
+TIER_B = ["ChannelMessage.Read.All", "ChannelMessage.ReadWrite", "OnlineMeetingTranscript.Read.All"]
 TIER_B_OPTIONAL = ["CallTranscripts.Read.All"]
 ARM_SCOPES = ["user_impersonation"]
 
@@ -113,8 +114,13 @@ def _normalize_rra(rra: list[dict] | None) -> set[tuple[str, str, str]]:
     return out
 
 
-def plan_app(app: dict | None, rra: list[dict]) -> tuple[list[str], list[str]]:
-    """Returns (human readable changes, az arguments) for creating or updating the app."""
+def plan_app(
+    app: dict | None, rra: list[dict], names: dict[str, str] | None = None
+) -> tuple[list[str], list[str]]:
+    """Returns (human readable changes, az arguments) for creating or updating the app.
+
+    ``names``: permission id -> name, to show exactly which permissions are added/removed.
+    """
     settings = [
         "--sign-in-audience",
         "AzureADMultipleOrgs",
@@ -137,8 +143,12 @@ def plan_app(app: dict | None, rra: list[dict]) -> tuple[list[str], list[str]]:
     if app.get("isFallbackPublicClient") is not True:
         changes.append("allow public client flows (isFallbackPublicClient)")
         args += ["--is-fallback-public-client", "true"]
-    if _normalize_rra(app.get("requiredResourceAccess")) != _normalize_rra(rra):
-        changes.append("set required permissions (Graph Tier A+B, ARM user_impersonation)")
+    have, want = _normalize_rra(app.get("requiredResourceAccess")), _normalize_rra(rra)
+    if have != want:
+        label = {k.lower(): v for k, v in (names or {}).items()}
+        diff = [f"+{label.get(i, i)}" for _, i, _ in sorted(want - have)]
+        diff += [f"-{label.get(i, i)}" for _, i, _ in sorted(have - want)]
+        changes.append(f"set required permissions: {' '.join(sorted(diff))}")
         args += ["--required-resource-accesses", "@RRA"]
     return changes, args
 
@@ -210,7 +220,8 @@ def run(
         out(f"{len(apps)} app registrations named '{args.name}'. Resolve manually. Stop.")
         return 2
     app = apps[0] if apps else None
-    changes, app_args = plan_app(app, rra)
+    names = {i: n for n, i in {**graph_ids, **arm_ids}.items()}
+    changes, app_args = plan_app(app, rra, names)
     pending: list[str] = list(changes)
 
     def write_rra() -> str:
@@ -280,10 +291,18 @@ def run(
         graph_sp = runner(["ad", "sp", "show", "--id", GRAPH_APP_ID, "--query", "id"])
         arm_sp = runner(["ad", "sp", "show", "--id", ARM_APP_ID, "--query", "id"])
         wanted = {graph_sp: desired.graph_scopes, arm_sp: desired.arm_scopes}
-        todo = missing_grants(read_grants(runner, sp["id"]), wanted)
+        grants = read_grants(runner, sp["id"])
+        todo = missing_grants(grants, wanted)
         for resource, (grant_id, scopes) in todo.items():
             what = "Microsoft Graph" if resource == graph_sp else "Azure Service Management"
-            pending.append(f"admin consent for {what}")
+            have = {
+                x
+                for g in grants
+                if g.get("resourceId") == resource and g.get("consentType") == "AllPrincipals"
+                for x in str(g.get("scope", "")).split()
+            }
+            added = " ".join(f"+{x}" for x in sorted(set(scopes) - have))
+            pending.append(f"admin consent for {what}: {added}")
             if not (args.apply and args.grant_admin_consent):
                 continue
             if grant_id:

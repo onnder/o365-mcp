@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+import time
 from collections.abc import Callable
 from typing import Any, Protocol
 
@@ -100,6 +101,13 @@ def graph_scopes(client_id: str, *, is_home: bool, tier_b: bool = False) -> list
     return list(TIER_A_SCOPES if is_home else GUEST_TIER_A_SCOPES)
 
 
+# A cached access token keeps the scopes it was issued with (up to ~90 min, and the
+# cache survives restarts). After an admin grants a new permission, Graph answers 403
+# "missing scope" until the token is renewed: allow one forced silent refresh per tenant
+# and interval to pick it up (see GraphClient.request).
+SCOPE_REFRESH_INTERVAL_SECONDS = 600.0
+
+
 class TokenProvider:
     def __init__(
         self,
@@ -120,6 +128,8 @@ class TokenProvider:
         self._apps: dict[tuple[str, str], SilentApp] = {}
         self._apps_lock = threading.Lock()
         self._tenant_locks: dict[str, asyncio.Lock] = {}
+        self._scope_refresh_at: dict[str, float] = {}
+        self._clock: Callable[[], float] = time.monotonic
 
     # --- plumbing -----------------------------------------------------------
 
@@ -167,6 +177,7 @@ class TokenProvider:
         *,
         ignore_negative_cache: bool = False,
         record: bool = True,
+        force_refresh: bool = False,
     ) -> dict[str, Any]:
         """Exactly one silent attempt (or none, if negative-cached). Returns the MSAL result.
 
@@ -210,7 +221,9 @@ class TokenProvider:
             raise AuthError(err)
 
         try:
-            result = app.acquire_token_silent_with_error(scopes, account=account)
+            result = app.acquire_token_silent_with_error(
+                scopes, account=account, force_refresh=force_refresh
+            )
         except Exception as exc:  # network errors from requests inside MSAL
             raise AuthError(
                 self._error(
@@ -248,6 +261,25 @@ class TokenProvider:
         """Access token for a tenant, silent only. Raises AuthError."""
         result = await self.silent_async(tenant, scopes)
         return result["access_token"]
+
+    async def refresh_for_missing_scope(self, tenant: Tenant) -> str | None:
+        """Graph said a scope is missing: renew the access token once (silent, from the
+        refresh token) so a permission granted after the token was issued is included.
+
+        At most once per tenant per ``SCOPE_REFRESH_INTERVAL_SECONDS``; returns the new
+        access token, or None when not attempted or failed (the failure itself follows
+        the normal silent rules, incl. the negative cache).
+        """
+        now = self._clock()
+        last = self._scope_refresh_at.get(tenant.key)
+        if last is not None and now - last < SCOPE_REFRESH_INTERVAL_SECONDS:
+            return None
+        self._scope_refresh_at[tenant.key] = now
+        try:
+            result = await self.silent_async(tenant, force_refresh=True)
+        except AuthError:
+            return None
+        return result.get("access_token")
 
     def unauthorized(self, tenant: Tenant, www_authenticate: str | None) -> AuthError:
         """Graph returned 401. Not retried and not negative-cached (resource-specific)."""

@@ -160,9 +160,12 @@ def test_apply_is_idempotent():
     assert az.app and az.sp and az.sp["appRoleAssignmentRequired"] is True
     assert az.assigned[0]["principalId"] == "user-1"
     scopes = {g["resourceId"]: set(g["scope"].split()) for g in az.grants}
-    assert {"Mail.ReadWrite", "ChannelMessage.ReadWrite", "offline_access"} <= scopes[
-        f"sp-{sar.GRAPH_APP_ID}"
-    ]
+    assert {
+        "Mail.ReadWrite",
+        "ChannelMessage.Read.All",
+        "ChannelMessage.ReadWrite",
+        "offline_access",
+    } <= scopes[f"sp-{sar.GRAPH_APP_ID}"]
     assert scopes[f"sp-{sar.ARM_APP_ID}"] == {"user_impersonation"}
     first_writes = len(az.writes())
 
@@ -256,3 +259,19 @@ def test_other_errors_still_fail():
 
     with pytest.raises(RuntimeError, match="Insufficient"):
         sar.run(boom, ns(apply=True, grant_admin_consent=True), out=lambda _: None)
+
+
+def test_plan_names_exactly_the_added_permission_and_consent(monkeypatch):
+    """An app created with the old Tier B: the dry-run lists +ChannelMessage.Read.All only."""
+    az = FakeAz()
+    monkeypatch.setattr(sar, "TIER_B", [s for s in sar.TIER_B if s != "ChannelMessage.Read.All"])
+    run(az, apply=True, grant_admin_consent=True)
+    monkeypatch.undo()
+    before = len(az.writes())
+    lines = run(az)  # plan only
+    assert len(az.writes()) == before
+    planned = [line.strip() for line in lines if line.startswith("  - ")]
+    assert planned == [
+        "- set required permissions: +ChannelMessage.Read.All",
+        "- admin consent for Microsoft Graph: +ChannelMessage.Read.All",
+    ]

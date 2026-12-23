@@ -47,7 +47,10 @@ GUEST_TIER_A_SCOPES = tuple(
     s for s in TIER_A_SCOPES if not s.startswith(("Mail.", "Calendars.", "People."))
 )
 # Tier B: admin consent always. Requested separately, never together with Tier A.
+# Reading channel messages needs ChannelMessage.Read.All; ChannelMessage.ReadWrite does
+# not cover GET .../channels/{id}/messages (verified live) and stays for editing messages.
 TIER_B_SCOPES = (
+    "ChannelMessage.Read.All",
     "ChannelMessage.ReadWrite",
     "OnlineMeetingTranscript.Read.All",
 )
